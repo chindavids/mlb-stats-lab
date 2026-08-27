@@ -1,0 +1,6 @@
+httpx
+SQLAlchemy
+pandas
+python-dotenv
+rich
+tenacity

@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mlb_stats_lab"
+version = "0.1.0"
+dependencies = [
+    "httpx",
+    "SQLAlchemy",
+    "pandas",
+    "python-dotenv",
+    "rich",
+    "tenacity"
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
