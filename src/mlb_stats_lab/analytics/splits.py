@@ -2,8 +2,9 @@ import pandas as pd
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from mlb_stats_lab.db.models import AtBat, Game, Player
+from typing import Optional
 
-def get_batter_platoon_splits(db: Session, batter_id: int, season_year: int) -> pd.DataFrame:
+def get_batter_platoon_splits(db: Session, batter_id: int, season_year: int, before_date: Optional[str] = None) -> pd.DataFrame:
     """
     Calculates a batter's performance (AB, H, HR, K, BB, BA) split by the 
     opposing pitcher's handedness (LHP vs RHP).
@@ -23,6 +24,9 @@ def get_batter_platoon_splits(db: Session, batter_id: int, season_year: int) -> 
         Game.season_year == season_year,
         Game.season_type == 2
     )
+    # <--- 2. Add this block right after the main filter
+    if before_date:
+        query = query.filter(Game.date < before_date)
 
     df_pbp = pd.read_sql(query.statement, db.bind)
 

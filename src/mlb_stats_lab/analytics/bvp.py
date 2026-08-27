@@ -3,13 +3,14 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select
 from typing import Optional
 
-from mlb_stats_lab.db.models import AtBat, Player
+from mlb_stats_lab.db.models import AtBat, Player, Game
 
 def get_bvp_matchup(
     db: Session, 
     batter_id: Optional[int] = None, 
     pitcher_id: Optional[int] = None,
-    min_pa: int = 1
+    min_pa: int = 1,
+    before_date: Optional[str] = None  # <--- 1. Add optional parameter
 ) -> pd.DataFrame:
     """
     Calculates head-to-head Batter-vs-Pitcher statistics.
@@ -29,7 +30,11 @@ def get_bvp_matchup(
         query = query.filter(AtBat.batter_id == batter_id)
     if pitcher_id:
         query = query.filter(AtBat.pitcher_id == pitcher_id)
-        
+    
+    # <--- 2. Join Game table and filter by date if before_date is passed
+    if before_date:
+        query = query.join(Game, AtBat.game_id == Game.espn_id).filter(Game.date < before_date)
+
     # 2. Load into Pandas DataFrame
     df = pd.read_sql(query.statement, db.bind)
     

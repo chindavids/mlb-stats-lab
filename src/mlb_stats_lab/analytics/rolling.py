@@ -1,8 +1,9 @@
 import pandas as pd
 from sqlalchemy.orm import Session
+from typing import Optional
 from mlb_stats_lab.db.models import AtBat, Game, PlayerSeasonStat, PlayerGameLog
 
-def get_player_recent_form(db: Session, player_id: int, season_year: int) -> pd.DataFrame:
+def get_player_recent_form(db: Session, player_id: int, season_year: int, before_date: Optional[str] = None) -> pd.DataFrame:
     """
     Calculates 7-game, 14-game, and 30-game rolling performance for a batter
     using ingested play-by-play AtBat records, comparing against season totals.
@@ -19,7 +20,13 @@ def get_player_recent_form(db: Session, player_id: int, season_year: int) -> pd.
         AtBat.batter_id == player_id,
         Game.season_year == season_year,
         Game.season_type == 2
-    ).order_by(Game.date.asc())
+    )
+
+    # <--- 2. Add this block BEFORE .order_by()
+    if before_date:
+        query = query.filter(Game.date < before_date)
+
+    query = query.order_by(Game.date.asc())
 
     df_pbp = pd.read_sql(query.statement, db.bind)
 
@@ -115,7 +122,7 @@ def _parse_ip(ip_str: str) -> float:
         return 0.0
 
 
-def get_pitcher_recent_form(db: Session, player_id: int, season_year: int) -> pd.DataFrame:
+def get_pitcher_recent_form(db: Session, player_id: int, season_year: int, before_date: Optional[str] = None) -> pd.DataFrame:
     """
     Calculates 3-game, 5-game, and 10-game rolling ERA and WHIP for a pitcher
     using official boxscore game logs, comparing against season totals.

@@ -6,6 +6,8 @@ from rich.table import Table
 
 from mlb_stats_lab.analytics.bvp import get_bvp_matchup
 from mlb_stats_lab.analytics.rolling import get_player_recent_form, get_pitcher_recent_form
+from mlb_stats_lab.analytics.report import generate_slate_report
+
 from mlb_stats_lab.db.models import Player
 from mlb_stats_lab.db.session import SessionLocal
 from mlb_stats_lab.db.models import init_db  # <-- Fixed import location
@@ -373,6 +375,9 @@ def main():
     matchup_parser.add_argument("--pitcher", "-p", type=str, required=True, help="Pitcher full or partial name")
     matchup_parser.add_argument("--season", "-s", type=int, required=True, help="Season year to evaluate")
 
+    report_parser = analyze_subparsers.add_parser("report", help="Generate the daily slate HTML report")
+    report_parser.add_argument("--date", "-d", type=str, required=False, help="Target date (YYYYMMDD)")
+
     ingest_subparsers.add_parser("teams", help="Ingest all 30 MLB franchises")
 
     args = parser.parse_args()
@@ -390,6 +395,8 @@ def main():
             cmd_analyze_pitcher_form(args)
         elif args.analyze_command == "matchup":
             cmd_analyze_matchup(args)
+        elif args.analyze_command == "report":
+            generate_slate_report(args.date)
         else:
             analyze_parser.print_help()
     elif args.command == "ingest":
