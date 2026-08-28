@@ -6,7 +6,7 @@ from sqlalchemy import func
 
 from mlb_stats_lab.db.session import SessionLocal
 from mlb_stats_lab.db.models import Game, AtBat, Player
-from mlb_stats_lab.analytics.scoring import calculate_edge_score
+from mlb_stats_lab.analytics.scoring import calculate_hit_edge_score
 from mlb_stats_lab.analytics.bvp import get_bvp_matchup
 from mlb_stats_lab.analytics.rolling import get_player_recent_form, get_pitcher_recent_form
 from mlb_stats_lab.analytics.splits import get_batter_platoon_splits
@@ -30,13 +30,13 @@ def run_regression_test(start_date: str, end_date: str):
     total_predictions = 0
     game_hits_predicted = 0
     
-    console.print(f"[cyan]Running backtest for {len(games)} games...[/cyan]")
+    console.print(f"[cyan]Running Contact-Model Backtest for {len(games)} games...[/cyan]")
     
     for game in track(games, description="Simulating historical slate..."):
         season_year = game.season_year
         date_str = game.date
         
-        # 1. Get the starting matchups (First PA for each batter) to calculate the Pre-Game Edge
+        # Get starting matchups (first PA per batter)
         first_at_bats = db.query(AtBat).filter(AtBat.game_id == game.espn_id).group_by(AtBat.batter_id).all()
         
         for ab in first_at_bats:
@@ -46,38 +46,46 @@ def run_regression_test(start_date: str, end_date: str):
             pitcher = db.query(Player).filter(Player.espn_id == pitcher_id).first()
             p_hand = pitcher.throws if pitcher and pitcher.throws else "R"
             
-            # --- CALCULATE EDGE SCORES (Same as before) ---
+            # --- 1. BVP Batting Average ---
             bvp_df = get_bvp_matchup(db, batter_id=batter_id, pitcher_id=pitcher_id, before_date=date_str)
-            bvp_ops = float(bvp_df['OPS'].iloc[0]) if not bvp_df.empty else 0.720
+            bvp_ba = float(bvp_df['BA'].iloc[0]) if not bvp_df.empty else 0.245
                 
+            # --- 2. Batter Recent Form BA (Last 14 Games) ---
             bat_form_df = get_player_recent_form(db, batter_id, season_year, before_date=date_str)
-            bat_form_ops = 0.720
+            bat_form_ba = 0.245
             if not bat_form_df.empty:
                 split_row = bat_form_df[bat_form_df['Split'] == 'Last 14 Games']
-                if split_row.empty: split_row = bat_form_df.tail(1)
-                bat_form_ops = float(split_row['BA'].iloc[0]) * 2.9
+                if split_row.empty: 
+                    split_row = bat_form_df.tail(1)
+                bat_form_ba = float(split_row['BA'].iloc[0])
                 
+            # --- 3. Pitcher Opponent BA Approximation ---
             pit_form_df = get_pitcher_recent_form(db, pitcher_id, season_year, before_date=date_str)
-            pit_form_ops = 0.720
+            pit_opp_ba = 0.245
             if not pit_form_df.empty:
                 split_row = pit_form_df[pit_form_df['Split'] == 'Last 5 App']
-                if split_row.empty: split_row = pit_form_df.tail(1)
-                pit_form_ops = float(split_row['WHIP'].iloc[0]) * 0.55
+                if split_row.empty: 
+                    split_row = pit_form_df.tail(1)
+                whip = float(split_row['WHIP'].iloc[0])
+                # Convert WHIP proxy directly to estimated opponent BA (~ WHIP * 0.18)
+                pit_opp_ba = min(max(whip * 0.18, 0.150), 0.350)
                 
+            # --- 4. Platoon Split BA ---
             splits_df = get_batter_platoon_splits(db, batter_id, season_year, before_date=date_str)
-            split_ops = 0.720
+            split_ba = 0.245
             if not splits_df.empty:
                 split_row = splits_df[splits_df['vs. Pitcher'] == p_hand.upper()]
                 if not split_row.empty:
-                    split_ops = float(split_row['BA'].iloc[0]) * 2.9
+                    split_ba = float(split_row['BA'].iloc[0])
                     
-            edge = calculate_edge_score(split_ops, pit_form_ops, bat_form_ops, bvp_ops)
+            # Compute Hit Edge Score
+            edge = calculate_hit_edge_score(bat_form_ba, split_ba, pit_opp_ba, bvp_ba)
             
-            # 2. Evaluate Threshold
-            if edge >= 65.0:
+            # Filter for High-Confidence Matchups (Edge Score >= 55.0)
+            if edge >= 55.0:
                 total_predictions += 1
                 
-                # 3. THE FIX: Did this batter get AT LEAST ONE hit in the ENTIRE game?
+                # Check if batter achieved 1+ hits in the full game
                 total_game_hits = db.query(func.sum(AtBat.is_hit)).filter(
                     AtBat.game_id == game.espn_id,
                     AtBat.batter_id == batter_id
@@ -88,9 +96,9 @@ def run_regression_test(start_date: str, end_date: str):
 
     if total_predictions > 0:
         accuracy = game_hits_predicted / total_predictions
-        console.print(f"\n[bold green]Model Accuracy (1+ Hits in Game): {accuracy:.1%}[/bold green] ({game_hits_predicted}/{total_predictions} correct predictions)")
+        console.print(f"\n[bold green]Contact Model Accuracy (1+ Hits in Game): {accuracy:.1%}[/bold green] ({game_hits_predicted}/{total_predictions} correct predictions)")
     else:
-        console.print("\n[yellow]No matchups met the Edge Score threshold (65.0+).[/yellow]")
+        console.print("\n[yellow]No matchups met the Edge Score threshold (55.0+).[/yellow]")
         
     db.close()
 

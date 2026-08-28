@@ -11,6 +11,7 @@ from rich.progress import (
 )
 from mlb_stats_lab.client.espn_client import ESPNClient
 from mlb_stats_lab.db.models import Game, GameLineup, AtBat, PlayerGameLog
+from mlb_stats_lab.ingest.mlb_fallback import fetch_mlb_pbp_fallback
 
 console = Console()
 
@@ -18,8 +19,9 @@ def ingest_pbp_for_season(db: Session, client: ESPNClient, season_year: int, lim
     """
     Fetches game summaries for a given season, extracting starting lineups, 
     batter-vs-pitcher events, and official boxscore stats (Game Logs).
+    Falls back to MLB Stats API if ESPN play-by-play data is missing.
     """
-    query = db.query(Game.espn_id).filter(
+    query = db.query(Game).filter(
         Game.season_year == season_year,
         Game.season_type == 2,         
         Game.status == "STATUS_FINAL"  
@@ -46,7 +48,8 @@ def ingest_pbp_for_season(db: Session, client: ESPNClient, season_year: int, lim
     ) as progress:
         task = progress.add_task(f"[cyan]Processing PBP for {season_year}[/cyan]", total=total_games)
 
-        for (game_id,) in games:
+        for game in games:
+            game_id = game.espn_id
             progress.update(task, description=f"[cyan]PBP Game {game_id}[/cyan]")
             
             try:
@@ -133,6 +136,34 @@ def ingest_pbp_for_season(db: Session, client: ESPNClient, season_year: int, lim
 
                 # 2. Parse Play-by-Play with Deduplication
                 plays = data.get("plays") or []
+                
+                # --- TRIGGER MLB STATS API FALLBACK IF ESPN PBP IS MISSING ---
+                if not plays:
+                    header_competitors = (data.get("header") or {}).get("competitions", [{}])[0].get("competitors", [])
+                    away_team = ""
+                    home_team = ""
+                    for comp in header_competitors:
+                        t_name = (comp.get("team") or {}).get("displayName", "")
+                        if comp.get("homeAway") == "away":
+                            away_team = t_name
+                        elif comp.get("homeAway") == "home":
+                            home_team = t_name
+
+                    fallback_success = fetch_mlb_pbp_fallback(
+                        db=db,
+                        espn_game_id=game_id,
+                        date_str=str(game.date),
+                        away_team=away_team,
+                        home_team=home_team
+                    )
+                    
+                    if fallback_success:
+                        games_processed += 1
+                    
+                    progress.advance(task)
+                    continue
+
+                # --- ESPN STANDARD PLAY-BY-PLAY PARSER ---
                 at_bat_dicts = []
                 seen_at_bat_ids = set()
                 
