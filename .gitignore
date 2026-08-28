@@ -1,0 +1,10 @@
+# Bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Packaging / editable install metadata
+*.egg-info/
+*.egg
+dist/
+build/
