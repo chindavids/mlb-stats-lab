@@ -1,4 +1,5 @@
 import datetime
+import hashlib
 import requests
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -12,6 +13,52 @@ from mlb_stats_lab.analytics.rolling import get_player_recent_form, get_pitcher_
 from mlb_stats_lab.analytics.splits import get_batter_platoon_splits
 
 console = Console()
+
+# A fixed palette keeps team colors readable (no near-white/near-black hues)
+# and deterministic, so the same team always renders the same color.
+_TEAM_COLOR_PALETTE = [
+    "#dc2626", "#ea580c", "#d97706", "#65a30d", "#16a34a",
+    "#059669", "#0d9488", "#0891b2", "#0284c7", "#2563eb",
+    "#4f46e5", "#7c3aed", "#9333ea", "#c026d3", "#db2777",
+    "#be123c",
+]
+
+
+def team_color(team_name: str) -> str:
+    """Deterministically map a team name to a color from the fixed palette."""
+    digest = hashlib.md5(team_name.encode("utf-8")).hexdigest()
+    idx = int(digest, 16) % len(_TEAM_COLOR_PALETTE)
+    return _TEAM_COLOR_PALETTE[idx]
+
+
+def render_matchup_card(play: dict, show_game_label: bool = False) -> str:
+    """Render a single matchup card. Shared by both the by-game and flat-list views."""
+    card_class = " elite" if play["is_elite"] else ""
+    badge_class = " score-elite" if play["is_elite"] else " score-normal"
+    batting_color = team_color(play["batting_team"])
+    opp_color = team_color(play["opp_team"])
+    game_label_html = (
+        f'<div class="card-game-label">{play["game_label"]}</div>' if show_game_label else ""
+    )
+    return f"""
+        <div class="matchup-card{card_class}">
+            {game_label_html}
+            <div class="batter-name">{play['batter']}</div>
+            <div class="matchup-meta">
+                <span class="team-name" style="color: {batting_color};">{play['batting_team']}</span>
+                vs. {play['pitcher']}
+                (<span class="team-name" style="color: {opp_color};">{play['opp_team']}</span>)
+            </div>
+            <div>
+                <span class="score-badge{badge_class}">Edge Score: {play['edge']:.1f}</span>
+            </div>
+            <div class="stats-row">
+                <div>Form (14G): <b>.3{str(play['bat_form']).replace('0.', '')[:3]}</b></div>
+                <div>Split BA: <b>.3{str(play['split_ba']).replace('0.', '')[:3]}</b></div>
+            </div>
+        </div>
+    """
+
 
 def generate_slate_report(target_date: str = None):
     db = SessionLocal()
@@ -40,7 +87,7 @@ def generate_slate_report(target_date: str = None):
         db.close()
         return
 
-    top_plays = []
+    games_slate = []
 
     for event in events:
         event_id = event.get("id")
@@ -55,9 +102,9 @@ def generate_slate_report(target_date: str = None):
         for comp in competitors:
             team_id = int(comp.get("team", {}).get("id", 0))
             team_name = comp.get("team", {}).get("displayName", "Unknown Team")
+            short_name = comp.get("team", {}).get("shortDisplayName", team_name)
             is_home = comp.get("homeAway") == "home"
             
-            # Find Probable Pitcher
             probables = comp.get("probables", [])
             pitcher_id = None
             if probables:
@@ -66,56 +113,54 @@ def generate_slate_report(target_date: str = None):
             teams_data["home" if is_home else "away"] = {
                 "team_id": team_id,
                 "team_name": team_name,
+                "short_name": short_name,
                 "pitcher_id": pitcher_id
             }
 
         # 2b. Fetch Daily Lineups from the Database using Team relationships
         active_lineups = {}
-        
-        for team_id in [teams_data["home"]["team_id"], teams_data["away"]["team_id"]]:
-            if not team_id:
+        for key in ["home", "away"]:
+            t_id = teams_data[key]["team_id"]
+            if not t_id:
                 continue
             
-            # Query the GameLineup table for the given team, grabbing the most recent 
-            # recorded lineup entries for that team to ensure we get today's active players.
-            # We sort by the primary key or insertion order to get the latest game.
             latest_game_subq = db.query(GameLineup.game_id).filter(
-                GameLineup.team_id == team_id
+                GameLineup.team_id == t_id
             ).order_by(GameLineup.id.desc()).first()
             
             top_order_batters = []
             if latest_game_subq:
                 latest_game_id = latest_game_subq[0]
-                
-                # Fetch the top 1-5 batting order for that specific game
                 lineup_records = db.query(GameLineup.player_id).filter(
-                    GameLineup.team_id == team_id,
+                    GameLineup.team_id == t_id,
                     GameLineup.game_id == latest_game_id,
                     GameLineup.batting_order <= 5
                 ).order_by(GameLineup.batting_order.asc()).limit(5).all()
-                
                 top_order_batters = [p_id for (p_id,) in lineup_records]
                 
             if top_order_batters:
-                active_lineups[team_id] = top_order_batters
-                            
-        # 3. Evaluate Matchups using the API Lineups
+                active_lineups[t_id] = top_order_batters
+
+        # 3. Evaluate Matchups
         matchups_to_evaluate = [
             (teams_data["away"]["team_id"], teams_data["home"]["pitcher_id"], teams_data["home"]["team_name"]),
             (teams_data["home"]["team_id"], teams_data["away"]["pitcher_id"], teams_data["away"]["team_name"])
         ]
         
+        away_name = teams_data["away"]["short_name"]
+        home_name = teams_data["home"]["short_name"]
+        game_label = f"{away_name} @ {home_name}"
+
+        game_plays = []
         for batting_team_id, opp_pitcher_id, opp_team_name in matchups_to_evaluate:
             if not opp_pitcher_id:
-                continue # Skip if no probable pitcher is announced yet
+                continue
                 
             pitcher = db.query(Player).filter(Player.espn_id == opp_pitcher_id).first()
             if not pitcher:
                 continue
                 
             p_hand = pitcher.throws if pitcher.throws else "R"
-            
-            # Grab the actual top 5 batters we extracted from the API
             top_hitters_ids = active_lineups.get(batting_team_id, [])
             
             for batter_id in top_hitters_ids:
@@ -149,71 +194,145 @@ def generate_slate_report(target_date: str = None):
                         
                 edge = calculate_hit_edge_score(bat_form_ba, split_ba, pit_opp_ba, bvp_ba)
                 
-                # Only save highly favorable matchups
-                if edge >= 60.0:
-                    top_plays.append({
-                        "batter": batter.full_name,
-                        "pitcher": pitcher.full_name,
-                        "opp_team": opp_team_name,
-                        "edge": edge,
-                        "bat_form": bat_form_ba,
-                        "split_ba": split_ba
-                    })
+                # Capture all evaluated plays for display (or filter >= 60.0 if preferred, 
+                # but showing categorized plays helps review everything)
+                game_plays.append({
+                    "batter": batter.full_name,
+                    "pitcher": pitcher.full_name,
+                    "batting_team": teams_data["away"]["team_name"] if batting_team_id == teams_data["away"]["team_id"] else teams_data["home"]["team_name"],
+                    "opp_team": opp_team_name,
+                    "edge": edge,
+                    "bat_form": bat_form_ba,
+                    "split_ba": split_ba,
+                    "is_elite": edge >= 60.0,
+                    "game_label": game_label
+                })
 
-    # 4. Sort and Generate HTML
-    top_plays.sort(key=lambda x: x["edge"], reverse=True)
-    
+        games_slate.append({
+            "game_label": game_label,
+            "plays": sorted(game_plays, key=lambda x: x["edge"], reverse=True)
+        })
+
+    # 4. Flatten all plays across every game, sorted by edge score descending
+    all_plays = sorted(
+        (play for game in games_slate for play in game["plays"]),
+        key=lambda x: x["edge"],
+        reverse=True
+    )
+
+    # 5. Generate Tabbed & Grouped HTML Output, plus a flat All-Plays view
     html_content = f"""
     <html>
     <head>
         <title>MLB Stats Lab - Daily Slate ({formatted_date_display})</title>
         <style>
-            body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 40px; background-color: #f8f9fa; color: #333; }}
-            h1 {{ border-bottom: 2px solid #2c3e50; padding-bottom: 10px; color: #2c3e50; }}
-            .card-container {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 20px; margin-top: 20px; }}
-            .matchup-card {{ background: #fff; padding: 20px; border-radius: 10px; border-left: 6px solid #27ae60; box-shadow: 0 4px 6px rgba(0,0,0,0.05); transition: transform 0.2s; }}
-            .matchup-card:hover {{ transform: translateY(-3px); box-shadow: 0 6px 12px rgba(0,0,0,0.1); }}
-            .batter-name {{ font-size: 1.4em; font-weight: bold; margin-bottom: 5px; color: #2c3e50; }}
-            .pitcher-name {{ font-size: 1em; color: #7f8c8d; margin-bottom: 15px; }}
-            .score-high {{ color: #27ae60; font-weight: 800; font-size: 1.5em; }}
-            .stats-grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 10px; background: #f1f2f6; padding: 10px; border-radius: 6px; font-size: 0.9em; }}
-            .stat-label {{ color: #57606f; font-weight: 600; text-transform: uppercase; font-size: 0.8em; }}
-            .stat-value {{ font-weight: bold; color: #2f3542; }}
+            body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 30px; background-color: #f4f6f8; color: #333; }}
+            h1 {{ color: #1e293b; margin-bottom: 5px; }}
+            .subtitle {{ color: #64748b; margin-bottom: 25px; }}
+            
+            /* Top-Level View Toggle (By Game vs. All Plays) */
+            .view-toggle {{ display: flex; gap: 8px; margin-bottom: 20px; }}
+            .view-btn {{ background: #1e293b; border: none; padding: 10px 20px; font-weight: 700; border-radius: 6px; cursor: pointer; color: #94a3b8; transition: all 0.2s; }}
+            .view-btn:hover {{ color: #e2e8f0; }}
+            .view-btn.active {{ background: #0f172a; color: #38bdf8; }}
+            .view-panel {{ display: none; }}
+            .view-panel.active {{ display: block; }}
+            
+            /* Tab Navigation */
+            .tabs-container {{ display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; border-bottom: 2px solid #e2e8f0; padding-bottom: 10px; }}
+            .tab-btn {{ background: #e2e8f0; border: none; padding: 10px 18px; font-weight: 600; border-radius: 6px; cursor: pointer; color: #475569; transition: all 0.2s; }}
+            .tab-btn:hover {{ background: #cbd5e1; }}
+            .tab-btn.active {{ background: #2563eb; color: white; }}
+            
+            /* Tab Content Panels */
+            .tab-content {{ display: none; }}
+            .tab-content.active {{ display: block; }}
+            
+            .card-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 20px; }}
+            .matchup-card {{ background: #fff; padding: 20px; border-radius: 8px; border-left: 5px solid #cbd5e1; box-shadow: 0 2px 4px rgba(0,0,0,0.04); }}
+            .matchup-card.elite {{ border-left-color: #10b981; }}
+            
+            .card-game-label {{ font-size: 0.75em; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #94a3b8; margin-bottom: 6px; }}
+            .batter-name {{ font-size: 1.25em; font-weight: bold; color: #1e293b; margin-bottom: 2px; }}
+            .matchup-meta {{ font-size: 0.9em; color: #64748b; margin-bottom: 12px; }}
+            .team-name {{ font-weight: 700; }}
+            .score-badge {{ display: inline-block; padding: 4px 10px; border-radius: 4px; font-weight: bold; font-size: 0.9em; }}
+            .score-elite {{ background: #d1fae5; color: #065f46; }}
+            .score-normal {{ background: #f1f5f9; color: #475569; }}
+            
+            .stats-row {{ display: flex; justify-content: space-between; margin-top: 15px; padding-top: 10px; border-top: 1px solid #f1f5f9; font-size: 0.85em; color: #475569; }}
         </style>
+        <script>
+            function openTab(evt, gameId) {{
+                let contents = document.getElementsByClassName("tab-content");
+                for (let c of contents) {{ c.classList.remove("active"); }}
+                let buttons = document.getElementsByClassName("tab-btn");
+                for (let b of buttons) {{ b.classList.remove("active"); }}
+                document.getElementById(gameId).classList.add("active");
+                evt.currentTarget.classList.add("active");
+            }}
+
+            function openView(evt, viewId) {{
+                let panels = document.getElementsByClassName("view-panel");
+                for (let p of panels) {{ p.classList.remove("active"); }}
+                let buttons = document.getElementsByClassName("view-btn");
+                for (let b of buttons) {{ b.classList.remove("active"); }}
+                document.getElementById(viewId).classList.add("active");
+                evt.currentTarget.classList.add("active");
+            }}
+        </script>
     </head>
     <body>
-        <h1>⚾ Daily Edge Report: {formatted_date_display}</h1>
-        <p>Displaying top-of-the-order matchups with an Edge Score of 60.0 or higher.</p>
-        <div class="card-container">
+        <h1>⚾ Daily Edge Report</h1>
+        <div class="subtitle">Slate for {formatted_date_display}</div>
+        <div class="view-toggle">
+            <button class="view-btn active" onclick="openView(event, 'view-by-game')">By Game</button>
+            <button class="view-btn" onclick="openView(event, 'view-flat')">All Plays (Highest Edge First)</button>
+        </div>
     """
     
-    if not top_plays:
-        html_content += "<p><em>No matchups met the elite 60.0+ Edge Score threshold today.</em></p>"
-    
-    for play in top_plays:
-        html_content += f"""
-            <div class="matchup-card">
-                <div class="batter-name">{play['batter']}</div>
-                <div class="pitcher-name">vs. {play['pitcher']} ({play['opp_team']})</div>
-                <div style="margin-bottom: 15px;">
-                    <span class="stat-label">Edge Rating:</span> 
-                    <span class="score-high">{play['edge']:.1f}</span>
-                </div>
-                <div class="stats-grid">
-                    <div>
-                        <div class="stat-label">Recent Form (14G)</div>
-                        <div class="stat-value">.3{str(play['bat_form']).replace('0.', '')[:3]} BA</div>
-                    </div>
-                    <div>
-                        <div class="stat-label">Platoon Split</div>
-                        <div class="stat-value">.3{str(play['split_ba']).replace('0.', '')[:3]} BA</div>
-                    </div>
-                </div>
-            </div>
-        """
-        
+    if not games_slate or all(not g['plays'] for g in games_slate):
+        html_content += "<p><em>No matchup data available for today's slate.</em></p>"
+    else:
+        # --- View 1: By Game (tabbed) ---
+        html_content += '<div id="view-by-game" class="view-panel active">'
+        html_content += '<div class="subtitle">Grouped by Game Matchup</div>'
+
+        html_content += '<div class="tabs-container">'
+        for idx, game in enumerate(games_slate):
+            active_class = " active" if idx == 0 else ""
+            html_content += f'<button class="tab-btn{active_class}" onclick="openTab(event, \'game-{idx}\')">{game["game_label"]}</button>'
+        html_content += '</div>'
+
+        for idx, game in enumerate(games_slate):
+            active_class = " active" if idx == 0 else ""
+            html_content += f'<div id="game-{idx}" class="tab-content{active_class}">'
+            html_content += f'<h2>{game["game_label"]} Matchups</h2>'
+
+            if not game["plays"]:
+                html_content += '<p>No evaluated batters found for this game.</p>'
+            else:
+                html_content += '<div class="card-grid">'
+                for play in game["plays"]:
+                    html_content += render_matchup_card(play, show_game_label=False)
+                html_content += '</div>'
+            html_content += '</div>'
+        html_content += '</div>'
+
+        # --- View 2: All Plays, flat list sorted by edge score descending ---
+        html_content += '<div id="view-flat" class="view-panel">'
+        html_content += '<div class="subtitle">Every evaluated matchup across the slate, highest Edge Score first</div>'
+
+        if not all_plays:
+            html_content += '<p>No evaluated batters found for this slate.</p>'
+        else:
+            html_content += '<div class="card-grid">'
+            for play in all_plays:
+                html_content += render_matchup_card(play, show_game_label=True)
+            html_content += '</div>'
+        html_content += '</div>'
+
     html_content += """
-        </div>
     </body>
     </html>
     """
@@ -222,8 +341,7 @@ def generate_slate_report(target_date: str = None):
     with open(filename, "w", encoding="utf-8") as f:
         f.write(html_content)
         
-    console.print(f"[bold green]Report generated successfully: {filename}[/bold green]")
-    console.print(f"[green]Found {len(top_plays)} elite matchups for today's slate.[/green]")
+    console.print(f"[bold green]Tabbed report generated successfully: {filename}[/bold green]")
     db.close()
 
 if __name__ == "__main__":
