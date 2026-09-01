@@ -8,3 +8,9 @@ __pycache__/
 *.egg
 dist/
 build/
+
+# Virtual environment
+venv/
+
+# daily reports
+daily_report*.html
