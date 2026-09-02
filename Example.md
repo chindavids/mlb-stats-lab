@@ -43,3 +43,8 @@ done
 ```bash
 python3 -m mlb_stats_lab.cli ingest daily --date 20260820
 ```
+
+# Create a daily report HTML
+```bash
+python3 -m mlb_stats_lab.cli analyze report
+```

@@ -11,6 +11,7 @@ from mlb_stats_lab.analytics.scoring import calculate_hit_edge_score
 from mlb_stats_lab.analytics.bvp import get_bvp_matchup
 from mlb_stats_lab.analytics.rolling import get_player_recent_form, get_pitcher_recent_form
 from mlb_stats_lab.analytics.splits import get_batter_platoon_splits
+from mlb_stats_lab.analytics.bullpen import get_late_inning_bullpen_ba
 
 console = Console()
 
@@ -168,6 +169,7 @@ def generate_slate_report(target_date: str = None):
                 if not batter:
                     continue
                     
+                # --- CALCULATE EDGE SCORE ---
                 bvp_df = get_bvp_matchup(db, batter_id=batter_id, pitcher_id=opp_pitcher_id, before_date=target_date)
                 bvp_ba = float(bvp_df['BA'].iloc[0]) if not bvp_df.empty else 0.245
                     
@@ -192,20 +194,26 @@ def generate_slate_report(target_date: str = None):
                     if not split_row.empty:
                         split_ba = float(split_row['BA'].iloc[0])
                         
-                edge = calculate_hit_edge_score(bat_form_ba, split_ba, pit_opp_ba, bvp_ba)
+                # NEW: Fetch Opponent Bullpen Vulnerability
+                # Note: 'opp_team_id' is the team ID of the opposing pitcher/defense
+                opp_team_id = teams_data["home"]["team_id"] if batting_team_id == teams_data["away"]["team_id"] else teams_data["away"]["team_id"]
+                bullpen_ba = get_late_inning_bullpen_ba(db, opp_team_id, season_year, before_date=target_date)
+                        
+                # Pass all 5 metrics to the updated formula
+                edge = calculate_hit_edge_score(bat_form_ba, split_ba, pit_opp_ba, bullpen_ba, bvp_ba)
                 
-                # Capture all evaluated plays for display (or filter >= 60.0 if preferred, 
-                # but showing categorized plays helps review everything)
+                # Only save highly favorable matchups
                 game_plays.append({
                     "batter": batter.full_name,
                     "pitcher": pitcher.full_name,
-                    "batting_team": teams_data["away"]["team_name"] if batting_team_id == teams_data["away"]["team_id"] else teams_data["home"]["team_name"],
                     "opp_team": opp_team_name,
+                    "batting_team": teams_data["away"]["team_name"] if batting_team_id == teams_data["away"]["team_id"] else teams_data["home"]["team_name"],
                     "edge": edge,
                     "bat_form": bat_form_ba,
                     "split_ba": split_ba,
                     "is_elite": edge >= 60.0,
-                    "game_label": game_label
+                    "game_label": game_label,
+                    "bullpen_ba": bullpen_ba # Optional: Save for the HTML layout
                 })
 
         games_slate.append({
