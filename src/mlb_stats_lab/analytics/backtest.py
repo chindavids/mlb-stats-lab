@@ -154,7 +154,6 @@ def audit_html_report(report_path: str):
     
     target_date = date_match.group(1)
     
-    # Parse HTML using BeautifulSoup
     with open(report_path, "r", encoding="utf-8") as f:
         soup = BeautifulSoup(f.read(), "html.parser")
         
@@ -167,21 +166,37 @@ def audit_html_report(report_path: str):
     audits = []
 
     for card in cards:
-        batter_div = card.find("div", class_="batter-name")
-        batter_name = batter_div.text.strip() if batter_div else None
-        
-        score_span = card.find("span", class_="score-high")
-        edge_score = float(score_span.text.strip()) if score_span else 0.0
-        
+        # 1. Flexible Batter Name Extraction
+        batter_div = card.find("div", class_="batter-name") or card.find("h3") or card.find(class_=re.compile(r"batter", re.I))
+        batter_name = None
+        if batter_div:
+            raw_name = batter_div.text.strip()
+            batter_name = raw_name.split(" vs.")[0].strip() if " vs." in raw_name else raw_name
+
         if not batter_name:
             continue
 
+        # 2. Resilient Edge Score Extraction
+        edge_score = 0.0
+        
+        score_element = card.find("span", class_="score-high") or card.find(class_=re.compile(r"score|edge", re.I))
+        if score_element:
+            match = re.search(r"(\d+(?:\.\d+)?)", score_element.text)
+            if match:
+                edge_score = float(match.group(1))
+
+        if edge_score == 0.0:
+            card_text = card.get_text()
+            match = re.search(r"(?:Edge|Rating|Score)[:\s]*(\d+(?:\.\d+)?)", card_text, re.I)
+            if match:
+                edge_score = float(match.group(1))
+
+        # 3. Query DB for Actual Performance
         batter = db.query(Player).filter(Player.full_name == batter_name).first()
         if not batter:
-            audits.append({"batter": batter_name, "edge": edge_score, "hits": 0, "abs": 0, "status": "Player Not Found"})
+            audits.append({"batter": batter_name, "edge": edge_score, "hits": 0, "abs": 0, "hit_success": False, "status": "Not Found"})
             continue
 
-        # Look up actual game stats for this date
         game_stats = db.query(
             func.sum(AtBat.is_hit).label("hits"),
             func.sum(AtBat.is_at_bat).label("abs")
@@ -202,7 +217,10 @@ def audit_html_report(report_path: str):
 
     db.close()
 
-    # Output Audit Results Table
+    # --- 4. Sort the audits list by 'edge' in descending order ---
+    audits.sort(key=lambda x: x["edge"], reverse=True)
+
+    # 5. Display Audit Table
     table = Table(title=f"HTML Report Audit: {os.path.basename(report_path)}")
     table.add_column("Report Pick", style="bold cyan")
     table.add_column("Predicted Edge", justify="right")
@@ -222,9 +240,7 @@ def audit_html_report(report_path: str):
     console.print(table)
     if audits:
         accuracy = (successes / len(audits)) * 100
-        console.print(f"[bold green]Report Accuracy: {accuracy:.1%}[/bold green] ({successes}/{len(audits)} picks converted 1+ hit)\n")
-
-
+        console.print(f"[bold green]Report Accuracy: {accuracy:.1f}%[/bold green] ({successes}/{len(audits)} picks converted 1+ hit)\n")
 def run_range_backtest(start_date: str, end_date: str, min_edge: float = 60.0):
     """Runs multi-day backtest simulation (existing function)."""
     db = SessionLocal()
