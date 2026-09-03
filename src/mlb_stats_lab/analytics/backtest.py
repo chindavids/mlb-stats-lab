@@ -217,14 +217,18 @@ def audit_html_report(report_path: str):
 
     db.close()
 
-    # --- 4. Sort the audits list by 'edge' in descending order ---
+    # --- 4. Deduplicate entries to prevent double-counting ---
+    unique_audits = {a["batter"]: a for a in audits}
+    audits = list(unique_audits.values())
+
+    # --- 5. Sort the audits list by 'edge' in descending order ---
     audits.sort(key=lambda x: x["edge"], reverse=True)
 
-    # 5. Display Audit Table
+    # 6. Display Audit Table
     table = Table(title=f"HTML Report Audit: {os.path.basename(report_path)}")
     table.add_column("Report Pick", style="bold cyan")
     table.add_column("Predicted Edge", justify="right")
-    table.add_column("Actual Game Line", justify="center")
+    table.add_column("Performance (H/AB)", justify="center")
     table.add_column("Result", justify="center")
 
     successes = 0
