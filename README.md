@@ -39,6 +39,8 @@ Bash
 
 ```bash
 pip install -e .
+
+#or pip install -r requirements.txt
 ```
 
 Deactivating
@@ -49,3 +51,5 @@ Bash
 ```bash
 deactivate
 ```
+
+## 

@@ -7,3 +7,5 @@ tenacity
 requests
 numpy<2.0.0
 bs4
+xgboost
+scikit-learn

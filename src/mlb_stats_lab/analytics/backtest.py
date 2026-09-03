@@ -16,6 +16,7 @@ from mlb_stats_lab.analytics.bvp import get_bvp_matchup
 from mlb_stats_lab.analytics.rolling import get_player_recent_form, get_pitcher_recent_form
 from mlb_stats_lab.analytics.splits import get_batter_platoon_splits
 from mlb_stats_lab.analytics.bullpen import get_late_inning_bullpen_ba
+from mlb_stats_lab.analytics.park_factors import get_park_factor
 
 console = Console()
 
@@ -90,8 +91,9 @@ def evaluate_single_date(target_date: str, min_edge: float = 60.0):
             # Opponent Bullpen
             opp_team_id = game.home_team_id if first_ab.batter_id != game.home_team_id else game.away_team_id
             bullpen_ba = get_late_inning_bullpen_ba(db, opp_team_id, season_year, before_date=target_date)
-            
-            edge = calculate_hit_edge_score(bat_form_ba, split_ba, pit_opp_ba, bullpen_ba, bvp_ba)
+            park_factor = get_park_factor(game.home_team_id)
+            #park_factor = 1.0
+            edge = calculate_hit_edge_score(bat_form_ba, split_ba, pit_opp_ba, bullpen_ba, bvp_ba, park_factor)
             
             if edge >= min_edge:
                 total_game_hits = db.query(func.sum(AtBat.is_hit)).filter(
