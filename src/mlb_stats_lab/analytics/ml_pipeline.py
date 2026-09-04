@@ -49,6 +49,7 @@ class ThresholdXGBClassifier(BaseEstimator, ClassifierMixin):
     def save_model(self, fname):
         # Passes the save request to the base model
         self.model.save_model(fname)
+        
 def build_dataset(start_date: str, end_date: str):
     """Generates a CSV dataset of historical features and actual hit outcomes."""
     db = SessionLocal()

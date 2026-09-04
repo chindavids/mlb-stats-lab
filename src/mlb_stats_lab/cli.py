@@ -29,6 +29,7 @@ from mlb_stats_lab.ingest.play_by_play import ingest_pbp_for_season  # <-- Add i
 from mlb_stats_lab.ingest.season_stats import ingest_season_stats
 from mlb_stats_lab.ingest.gamelogs import ingest_gamelogs_for_season
 from mlb_stats_lab.ingest.daily import run_daily_sync
+from mlb_stats_lab.analytics.predict_today import predict_today
 
 console = Console()
 
@@ -402,6 +403,10 @@ def main():
     matchup_parser.add_argument("--pitcher", "-p", type=str, required=True, help="Pitcher full or partial name")
     matchup_parser.add_argument("--season", "-s", type=int, required=True, help="Season year to evaluate")
 
+    # Predict subparser
+    predict_parser = subparsers.add_parser("predict", help="ML Prediction")
+    predict_parser.add_argument("--date",'-d',type=str,required=False,help='Target date (YYYYMMDD)')
+
     report_parser = analyze_subparsers.add_parser("report", help="Generate the daily slate HTML report")
     report_parser.add_argument("--date", "-d", type=str, required=False, help="Target date (YYYYMMDD)")
 
@@ -416,6 +421,8 @@ def main():
             audit_database_coverage()
         else:
             cmd_status_db(args)
+    elif args.command == "predict":
+        predict_today(target_date=args.date)
     elif args.command == "analyze":
         if args.analyze_command == "bvp":
             cmd_analyze_bvp(args)
