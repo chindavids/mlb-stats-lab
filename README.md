@@ -52,4 +52,4 @@ Bash
 deactivate
 ```
 
-## 
+## Start the VcXsrv (Xlaunch) when you need to have a GUI output for the WSL

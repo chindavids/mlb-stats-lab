@@ -1,6 +1,6 @@
 import argparse
 import sys
-from sqlalchemy import func
+from sqlalchemy import func, case
 from rich.console import Console
 from rich.table import Table
 
@@ -131,6 +131,33 @@ def cmd_status_db(args):
             console.print(f"  • Ingest Runs Tracker: [green]{ingest_runs_count:,}[/green]")
     finally:
         db.close()
+
+def audit_database_coverage():
+    db = SessionLocal()
+    
+    # 1. Seasons & Games
+    seasons = db.query(
+        Game.season_year, 
+        func.count(Game.espn_id).label("total_games"),
+        # Fixed: wrapped condition and default value inside case()
+        func.sum(case((Game.status == "STATUS_FINAL", 1), else_=0)).label("final_games")
+    ).group_by(Game.season_year).all()
+    
+    print("\n📊 Database Coverage Summary:")
+    print("-" * 40)
+    for year, total, final in seasons:
+        print(f"Season {year}: {final} finalized games ({total} scheduled)")
+        
+    # 2. Total Records
+    total_players = db.query(func.count(Player.espn_id)).scalar()
+    total_at_bats = db.query(func.count(AtBat.id)).scalar()
+    
+    print("-" * 40)
+    print(f"Total Players Tracked: {total_players}")
+    print(f"Total PBP At-Bats/Events: {total_at_bats}")
+    print("-" * 40)
+    
+    db.close()
 
 def cmd_analyze_bvp(args):
     db = SessionLocal()
@@ -316,7 +343,6 @@ def main():
     
     # init-db command
     subparsers.add_parser("init-db", help="Initialize the database schema")
-    subparsers.add_parser("status-db", help="Show database row counts")
 
     # ingest command
     ingest_parser = subparsers.add_parser("ingest", help="Ingest data from ESPN")
@@ -367,7 +393,8 @@ def main():
 
     # Status command parser
     status_parser = subparsers.add_parser("status", help="Show database status report")
-    status_parser.add_argument("--season", "-s", type=int, required=False, help="Filter status counts by season year")    # ingest teams
+    status_parser.add_argument("--season", "-s", type=int, required=False, help="Filter status counts by season year")   
+    status_parser.add_argument("--audit", "-a", action="store_true", help="Audit database coverage")
 
     # Matchup Predictor subparser
     matchup_parser = analyze_subparsers.add_parser("matchup", help="Integrated game matchup predictor")
@@ -385,7 +412,10 @@ def main():
     if args.command == "init-db":
         cmd_init_db(args)
     elif args.command == "status":
-        cmd_status_db(args)
+        if args.audit:
+            audit_database_coverage()
+        else:
+            cmd_status_db(args)
     elif args.command == "analyze":
         if args.analyze_command == "bvp":
             cmd_analyze_bvp(args)
