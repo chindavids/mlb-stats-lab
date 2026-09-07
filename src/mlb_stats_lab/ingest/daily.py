@@ -73,6 +73,6 @@ def run_daily_sync(db: Session, client: ESPNClient, target_date: str = None):
     # we can safely call it for the season_year, and it will pick up these newly finalized games.
     if season_year and finalized_game_ids:
         console.print(f"\n[cyan]Triggering PBP ingestion to capture new data...[/cyan]")
-        ingest_pbp_for_season(db=db, client=client, season_year=season_year)
+        ingest_pbp_for_season(db=db, client=client, season_year=season_year, target_date=target_date)
     else:
         console.print("[yellow]No finalized games require PBP ingestion.[/yellow]")

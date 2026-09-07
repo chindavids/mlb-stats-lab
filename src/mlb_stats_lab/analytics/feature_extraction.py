@@ -27,10 +27,7 @@ def get_daily_features(target_date: str = None) -> pd.DataFrame:
     try:
         # 1. Fetch scheduled games for target_date
         #games = session.query(Game).filter(Game.date == target_date, Game.status == "STATUS_FINAL").all()
-        games = session.query(Game).filter(
-            Game.date == target_date,
-            Game.status == "STATUS_FINAL"
-        ).all()
+        games = session.query(Game).filter(Game.date == target_date).all()
 
         if not games:
             print(f"No games found in database for date: {target_date}")

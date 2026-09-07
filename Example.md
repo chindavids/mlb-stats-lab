@@ -28,9 +28,9 @@ The pipeline is executed via a CLI and should be run in the following phase orde
 
 # Example sequential backfill loop for 2021-2024
 # 2006 2007 2008 2009 2010 2011 2012 2013 2014 2015 2016 2017 2018 2019 2020 2021 2022
-# Injested: 2026 2025 2024 2023 - 2005 2004 2003 2002 2001 2000
+# Injested: 2026 2025 2024 2023 2022 2021 2020 2019 - 2005 2004 2003 2002 2001 2000
 ```bash
-for season in 2022 2021 2020 2019 ; do
+for season in 2026 2015 2016 2017 2018 ; do
     echo "Processing Season: $season"
     python3 -m mlb_stats_lab.cli ingest games --season $season
     python3 -m mlb_stats_lab.cli ingest pbp --season $season

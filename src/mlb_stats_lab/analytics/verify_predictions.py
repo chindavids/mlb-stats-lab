@@ -85,7 +85,8 @@ def verify_yesterdays_picks(target_date: str = None, threshold: float = 0.44):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Verify predictions by ML analysis")
-    parser.add_argument("--date", "-d", type=str, help="Single target date to evaluate (YYYYMMDD)")
+    parser.add_argument("--date", "-d", type=str, help="Default yeterday. Single target date to evaluate (YYYYMMDD)")
+    parser.add_argument("--threshold", "-t", type=float, default=0.44, help="Default 0.44. Custom threshold value for model")
     args = parser.parse_args()
 
-    verify_yesterdays_picks(target_date=args.date)
+    verify_yesterdays_picks(target_date=args.date,threshold=args.threshold)

@@ -1,5 +1,6 @@
 from sqlalchemy.orm import Session
 from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import or_
 from rich.console import Console
 from rich.progress import (
     Progress,
@@ -15,19 +16,33 @@ from mlb_stats_lab.ingest.mlb_fallback import fetch_mlb_pbp_fallback
 
 console = Console()
 
-def ingest_pbp_for_season(db: Session, client: ESPNClient, season_year: int, limit: int = None) -> int:
+def ingest_pbp_for_season(db: Session, client: ESPNClient, season_year: int, limit: int = None, target_date: str = None) -> int:
     """
     Fetches game summaries for a given season, extracting starting lineups, 
     batter-vs-pitcher events, and official boxscore stats (Game Logs).
     Falls back to MLB Stats API if ESPN play-by-play data is missing.
     """
+    # Base query for the season
     query = db.query(Game).filter(
         Game.season_year == season_year,
-        Game.season_type == 2,         
-        Game.status == "STATUS_FINAL"  
+        Game.season_type == 2
     )
+
+    if target_date:
+        query = query.filter(
+            Game.date == target_date,
+            or_(
+                Game.status == "STATUS_FINAL",
+                Game.status == "STATUS_SCHEDULED"
+            )
+        )
+    else:
+        # Fallback to the original safe behavior for historical bulk ingestion
+        query = query.filter(Game.status == "STATUS_FINAL")
+        
     if limit:
         query = query.limit(limit)
+        
     games = query.all()
 
     if not games:
@@ -138,7 +153,8 @@ def ingest_pbp_for_season(db: Session, client: ESPNClient, season_year: int, lim
                 plays = data.get("plays") or []
                 
                 # --- TRIGGER MLB STATS API FALLBACK IF ESPN PBP IS MISSING ---
-                if not plays:
+                # Only trigger if the game is actually over
+                if not plays and game.status == "STATUS_FINAL":
                     header_competitors = (data.get("header") or {}).get("competitions", [{}])[0].get("competitors", [])
                     away_team = ""
                     home_team = ""
